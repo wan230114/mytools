@@ -1,61 +1,77 @@
 #!/usr/bin/env python3
 
-# %%
+import argparse
+import sys
+from pathlib import Path
+from tempfile import mkdtemp
 
 import pandas as pd
-import sys
-
-class filebase(object):
-    """docstring for filebase."""
-
-    def __init__(self, file):
-        # super(filebase, self).__init__()
-        self.file = file
 
 
-f1 = filebase("/output/test-combine-3/1653275727038/67855-9710-CNVseqPLUS-filtered_10k_first.txt")
-f2 = filebase("/output/test-combine-3/1653275727038/67855-9710-CNVseqPLUS-CNV_Combined_10k_First.tsv")
-#%%
-f1 = filebase(sys.argv[1])
-f2 = filebase(sys.argv[2])
-#%%
+def main():
+    parser = argparse.ArgumentParser(
+        description="按行顺序比较两份 TSV，在当前目录为每次比较生成独立的结果目录。",
+        epilog="示例：compare_table.py old.tsv new.tsv --showcol ID Sample",
+    )
+    parser.add_argument("infiles", nargs=2, metavar="TSV", help="待比较的两个文件")
+    parser.add_argument("-s", "--showcol", nargs="*", default=[], metavar="列名",
+                        help="从第一个文件复制到结果中的定位列，放在文件参数之后")
+    args = parser.parse_args(None if len(sys.argv) > 1 else ["--help"])
 
+    first, second = [pd.read_table(path, dtype=str, keep_default_na=False) for path in args.infiles]
+    missing = set(args.showcol).difference(first.columns)
+    if missing:
+        parser.error("第一个文件缺少定位列：" + "、".join(sorted(missing)))
 
-def pd_read_table_str(infile, dtype={}, **kwargs):
-    # ! 二次读取的解决方案：先读第一行，将所有列指定为str，根据需求手动改类型，二次读取。
-    colnames = pd.read_table(
-        infile, nrows=1, keep_default_na=False, **kwargs).columns
-    dtypes = {x: "str" for x in colnames}
-    dtypes.update(dtype)
-    # dtype.update({"c1": "int"})  # 根据需要更改
-    df = pd.read_table(infile, dtype=dtypes, keep_default_na=False, **kwargs)
-    # 如需将NA也识别为字符串，需指定参数，keep_default_na=False
-    return df
+    shared = first.columns.intersection(second.columns, sort=False)
+    if len(shared) and len(first) != len(second):
+        parser.error(f"两个文件的行数不同（{len(first)} 和 {len(second)}），无法逐行比较")
 
+    common = []
+    diff = []
+    report_columns = {column: first[column] for column in args.showcol}
+    changed_rows = pd.Series(False, index=first.index)
+    for column in shared:
+        changed = first[column].ne(second[column])
+        if not changed.any():
+            common.append(column)
+            continue
 
-f1.df = pd.DataFrame(pd_read_table_str(f1.file))
-f2.df = pd.DataFrame(pd_read_table_str(f2.file))
+        diff.append(column)
+        changed_rows |= changed
+        diff_columns = {
+            f"{column}_1": first[column],
+            f"{column}_2": second[column],
+            f"TEST-IS-DIFF: {column}": changed.map({True: "1", False: ""}),
+        }
+        overlap = report_columns.keys() & diff_columns.keys()
+        if overlap:
+            parser.error("结果中有重复的列名：" + "、".join(sorted(overlap)))
+        report_columns.update(diff_columns)
 
-# %%
-f1.special_col = list(set(f1.df.columns) - set(f2.df.columns))
-f2.special_col = list(set(f2.df.columns) - set(f1.df.columns))
+    print(f"common: {common}")
+    print(f"f1.special_col: {first.columns.difference(second.columns, sort=False).tolist()}")
+    print(f"f2.special_col: {second.columns.difference(first.columns, sort=False).tolist()}")
+    print(f"diff: {diff}")
 
-# f1.df == f2.df
+    report = pd.DataFrame(report_columns, index=first.index)
+    filtered = report.loc[changed_rows]
+    output_dir = Path(mkdtemp(prefix="compare_table_", dir="."))
+    for name, table in (("diff.tsv", report), ("diff_filter.tsv", filtered)):
+        path = output_dir / name
+        table.to_csv(path, index=False, sep="\t")
+        print(f"to file: {path}")
 
-common = []
-diff = []
-for col in set(f1.df.columns) & set(f2.df.columns):
-    if (f1.df.loc[:, col] == f2.df.loc[:,col]).all():
-        common.append(col)
+    excel_path = output_dir / "diff_filter.xlsx"
+    try:
+        filtered.to_excel(excel_path, index=False)
+    except (ImportError, ValueError) as error:
+        if excel_path.exists():
+            excel_path.unlink()
+        print(f"Excel 导出失败，已保留 TSV：{error}", file=sys.stderr)
     else:
-        diff.append(col)
+        print(f"to file: {excel_path}")
 
-# f1.df[common]
-# 停滞，设计有难度，需要思考如何展示。用相同列做合并，不同列分列展示吗？
 
-print(f"common: {common}")
-print(f"f1.special_col: {f1.special_col}")
-print(f"f2.special_col: {f2.special_col}")
-print(f"diff: {diff}")
-
-pd.concat([f1.df.loc[:, diff], f2.df.loc[:, diff]], axis=1)
+if __name__ == "__main__":
+    main()
