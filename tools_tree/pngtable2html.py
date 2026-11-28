@@ -162,8 +162,7 @@ if foname:
         <img id="lightbox-image" src=""
              onclick="toggleZoom(event)"
              onmousemove="panImage(event)"
-             onwheel="zoomWheel(event)"
-             oncontextmenu="lbNextRow(event)">
+             onwheel="zoomWheel(event)">
     </div>
     <div id="lb-caption"></div>
 </div>
@@ -242,12 +241,6 @@ if foname:
                         e.stopPropagation();
                         openLightbox(rIndex, cIndex);
                     });
-                    // 绑定右键事件：跳转到下一行预览
-                    img.addEventListener('contextmenu', function(e) {
-                        e.preventDefault(); // 阻止默认右键菜单
-                        e.stopPropagation();
-                        openNextRow(rIndex, cIndex);
-                    });
                     rowImgs[cIndex] = img;
                 } else {
                     rowImgs[cIndex] = null;
@@ -265,32 +258,6 @@ if foname:
             currentC = c;
             updateView();
             overlay.style.display = "flex";
-        };
-
-        // 右键触发：跳转到下一行第一个图片预览
-        window.openNextRow = function(r, c) {
-            // 从下一行开始，依次向下找第一个有图片的行
-            for (let nextR = r + 1; nextR < grid.length; nextR++) {
-                // 该行从左到右找第一个图片
-                for (let nextC = 0; nextC < grid[nextR].length; nextC++) {
-                    if (grid[nextR][nextC]) {
-                        openLightbox(nextR, nextC);
-                        return;
-                    }
-                }
-            }
-        };
-
-        // lightbox 打开时右键预览图片：跳转到下一行
-        window.lbNextRow = function(e) {
-            if (e) {
-                e.preventDefault();
-                e.stopPropagation();
-            }
-            // 仅在 lightbox 已打开时响应
-            if (overlay.style.display === "flex") {
-                openNextRow(currentR, currentC);
-            }
         };
 
         window.closeLightbox = function() {
