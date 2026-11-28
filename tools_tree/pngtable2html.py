@@ -11,13 +11,15 @@ parser.add_argument('finame', type=str,
 parser.add_argument('-o', '--foname', type=str, default=None,
                     help='输出的html')
 parser.add_argument('-s', '--sep', type=str, default=None,
-                    help='sep')
+                    help=r"字段分隔符，例如 -s $'\t' 使用制表符分隔")
 parser.add_argument('-w', '--width', type=str, default=400,
                     help='width images')
 parser.add_argument('-c', '--comment', type=str, default="#",
                     help='''注释行开头标识符, 用于标注解析为<p>xxx</p>''')
 parser.add_argument('-f', '--force', action='store_true',
                     help='是否强制所有行使用表格，不判断只有第一列的行。')
+parser.add_argument('--hide-path', action='store_true',
+                    help='隐藏 PNG、SVG、PDF 的路径文字')
 args = parser.parse_args()
 
 
@@ -139,6 +141,7 @@ header = """<!DOCTYPE html>
             padding: 5px 10px;
             border-radius: 5px;
         }
+        #lb-caption:empty { display: none; }
     </style>
 </head>
 """
@@ -185,14 +188,15 @@ for Lline in Llines:
                 '  <td><p>%s</p></td>' % (' '.join(Lline).replace(comment, "", 1)))
         else:
             for x in Lline:
+                path_label = '' if args.hide_path else '<p>%s</p>' % x
                 if x.endswith(".png"):
-                    L_result.append('  <td><p>%s</p><img src="%s" /></td>' % (x, x))
+                    L_result.append('  <td>%s<img src="%s" /></td>' % (path_label, x))
                 elif x.endswith(".svg"):
                     L_result.append(
-                        '  <td><p>%s</p><object data="%s" type="image/svg+xml"></object></td>' % (x, x))
+                        '  <td>%s<object data="%s" type="image/svg+xml"></object></td>' % (path_label, x))
                 elif x.endswith(".pdf"):
                     L_result.append(
-                        '  <td><p>%s</p><object data="%s" type="application/pdf" style="width:660px;  height:680px;" ></object></td>' % (x, x))
+                        '  <td>%s<object data="%s" type="application/pdf" style="width:660px;  height:680px;" ></object></td>' % (path_label, x))
                 else:
                     L_result.append('  <td><p>%s</p></td>' % (x))
         L_result.append("</tr>\n")
