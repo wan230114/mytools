@@ -1,37 +1,89 @@
 #!/usr/bin/env python3
 
-import sys
 import argparse
-import time
+from html import escape
+import os
+from pathlib import Path
+import sys
+from urllib.parse import quote_from_bytes
 
 
-parser = argparse.ArgumentParser(description='Process introduction.')
-parser.add_argument('finame', type=str,
-                    help='输入制表的tsv列表文件')
+MEDIA_SUFFIXES = ('.png', '.svg', '.pdf')
+URL_PREFIXES = ('http://', 'https://', 'file://')
+
+parser = argparse.ArgumentParser(
+    description='将图片列表或 TSV 文本清单转换为 HTML。省略输入时递归扫描当前目录的 PNG。',
+)
+parser.add_argument('inputs', nargs='*', metavar='文件',
+                    help='一个 TSV 文本清单，或按显示顺序传入 PNG、SVG、PDF 文件')
 parser.add_argument('-o', '--foname', type=str, default=None,
-                    help='输出的html')
+                    help='输出 HTML。图片模式默认 view.html，文本清单默认输出到终端')
 parser.add_argument('-s', '--sep', type=str, default=None,
                     help=r"字段分隔符，例如 -s $'\t' 使用制表符分隔")
-parser.add_argument('-w', '--width', type=str, default=400,
-                    help='width images')
+parser.add_argument('-w', '--width', type=str,
+                    help='图片宽度（像素）。图片模式默认 1400，文本清单默认 400')
 parser.add_argument('-c', '--comment', type=str, default="#",
                     help='''注释行开头标识符, 用于标注解析为<p>xxx</p>''')
 parser.add_argument('-f', '--force', action='store_true',
                     help='是否强制所有行使用表格，不判断只有第一列的行。')
 parser.add_argument('--hide-path', action='store_true',
                     help='隐藏 PNG、SVG、PDF 的路径文字')
-args = parser.parse_args()
+parser.add_argument('--cols', type=int, metavar='列数',
+                    help='图片模式每行的最大图片数，默认为 2')
 
+# 将 -- 后的路径直接作为位置参数，保留以连字符开头的文件名。
+options = sys.argv[1:]
+literal_paths = []
+if '--' in options:
+    separator = options.index('--')
+    options, literal_paths = options[:separator], options[separator + 1:]
+parse_args = getattr(parser, 'parse_intermixed_args', parser.parse_args)
+args = parse_args(options)
+paths = args.inputs + literal_paths
 
-# finame, foname = sys.argv[1:3]
-finame, foname = args.finame, args.foname
-force = args.force
-sep = args.sep
-width = args.width
-comment = args.comment
+if args.cols is not None and args.cols < 1:
+    parser.error('--cols 必须是正整数')
 
-with open(finame) as fi:
-    Llines = [line.strip().split(sep) for line in fi.readlines()]
+table_input = len(paths) == 1 and not paths[0].lower().endswith(MEDIA_SUFFIXES)
+if table_input:
+    if args.cols is not None:
+        parser.error('文本清单按原有行列排版，不能使用 --cols')
+    finame = paths[0]
+    foname = args.foname
+    width = args.width if args.width is not None else 400
+    title = Path(finame).name
+    force = args.force
+    comment = args.comment
+    try:
+        with open(finame) as fi:
+            Llines = [line.strip().split(args.sep) for line in fi]
+    except (OSError, ValueError) as error:
+        parser.error(f'无法读取文本清单 {finame}：{error}')
+else:
+    if not paths:
+        for directory, _, filenames in os.walk('.'):
+            for filename in filenames:
+                path = Path(directory) / filename
+                if filename.lower().endswith('.png') and path.is_file():
+                    paths.append(str(path))
+        paths.sort()
+        if not paths:
+            parser.error('当前目录及子目录中没有找到 PNG 文件')
+    else:
+        for path in paths:
+            if not path.lower().endswith(MEDIA_SUFFIXES):
+                parser.error(f'请传入一个文本清单或一组 PNG、SVG、PDF 文件：{path}')
+            if not path.startswith(URL_PREFIXES) and not Path(path).is_file():
+                parser.error(f'图片文件不存在：{path}')
+
+    foname = args.foname or 'view.html'
+    width = args.width if args.width is not None else 1400
+    title = Path.cwd().name
+    output_dir = Path(foname).parent
+    force = True
+    comment = None
+    cols = args.cols or 2
+    Llines = [paths[index:index + cols] for index in range(0, len(paths), cols)]
 
 header = """<!DOCTYPE html>
 <html>
@@ -148,7 +200,7 @@ header = """<!DOCTYPE html>
 
 # 使用字符串替换而不是格式化，避免%字符的冲突
 header = header.replace('IMG_WIDTH', str(width))
-header = header.replace('<title>table-%s</title>', '<title>table-%s</title>' % finame.split('/')[-1])
+header = header.replace('<title>table-%s</title>', '<title>table-%s</title>' % escape(title))
 
 L_result = []
 if foname:
@@ -188,17 +240,24 @@ for Lline in Llines:
                 '  <td><p>%s</p></td>' % (' '.join(Lline).replace(comment, "", 1)))
         else:
             for x in Lline:
-                path_label = '' if args.hide_path else '<p>%s</p>' % x
-                if x.endswith(".png"):
-                    L_result.append('  <td>%s<img src="%s" /></td>' % (path_label, x))
-                elif x.endswith(".svg"):
+                label = x if table_input else escape(x)
+                path_label = '' if args.hide_path else '<p>%s</p>' % label
+                reference = x
+                if not table_input:
+                    if not x.startswith(URL_PREFIXES):
+                        reference = quote_from_bytes(os.fsencode(os.path.relpath(x, output_dir)), safe='/')
+                    reference = escape(reference, quote=True)
+                suffix = x.lower() if not table_input else x
+                if suffix.endswith(".png"):
+                    L_result.append('  <td>%s<img src="%s" /></td>' % (path_label, reference))
+                elif suffix.endswith(".svg"):
                     L_result.append(
-                        '  <td>%s<object data="%s" type="image/svg+xml"></object></td>' % (path_label, x))
-                elif x.endswith(".pdf"):
+                        '  <td>%s<object data="%s" type="image/svg+xml"></object></td>' % (path_label, reference))
+                elif suffix.endswith(".pdf"):
                     L_result.append(
-                        '  <td>%s<object data="%s" type="application/pdf" style="width:660px;  height:680px;" ></object></td>' % (path_label, x))
+                        '  <td>%s<object data="%s" type="application/pdf" style="width:660px;  height:680px;" ></object></td>' % (path_label, reference))
                 else:
-                    L_result.append('  <td><p>%s</p></td>' % (x))
+                    L_result.append('  <td><p>%s</p></td>' % label)
         L_result.append("</tr>\n")
         table_in = 1
 if table_in:
@@ -432,5 +491,11 @@ if foname:
 ''')
     L_result.append("</body>")
 
-foname = open(foname, "w") if foname else sys.stdout
-print(*L_result, sep="", end="", file=foname)
+if foname:
+    try:
+        with open(foname, 'w') as output:
+            output.writelines(L_result)
+    except OSError as error:
+        parser.error(f'无法写入 HTML {foname}：{error}')
+else:
+    sys.stdout.writelines(L_result)
