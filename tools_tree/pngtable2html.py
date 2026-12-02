@@ -11,6 +11,8 @@ from urllib.parse import quote_from_bytes
 MEDIA_SUFFIXES = ('.png', '.svg', '.pdf')
 URL_PREFIXES = ('http://', 'https://', 'file://')
 DEFAULT_COLUMNS = 1
+DEFAULT_SINGLE_COLUMN_WIDTH = 1000
+DEFAULT_MULTI_COLUMN_WIDTH = 600
 
 
 class ColumnsOrComment(argparse.Action):
@@ -29,7 +31,8 @@ parser.add_argument('-o', '--foname', type=str, default=None,
 parser.add_argument('-s', '--sep', type=str, default=None,
                     help=r"字段分隔符，例如 -s $'\t' 使用制表符分隔")
 parser.add_argument('-w', '--width', type=str,
-                    help='图片宽度（像素）。图片模式默认 1400，文本清单默认 400')
+                    help=f'图片宽度（像素）。单列默认 {DEFAULT_SINGLE_COLUMN_WIDTH}，'
+                         f'多列默认 {DEFAULT_MULTI_COLUMN_WIDTH}，文本清单按有效行的最大列数选择')
 parser.add_argument('-c', dest='short_columns', action=ColumnsOrComment, metavar='值',
                     help='图片模式设置列数，文本清单模式设置注释前缀')
 parser.add_argument('--comment', default='#', metavar='前缀',
@@ -60,7 +63,6 @@ if table_input:
         parser.error('文本清单按原有行列排版，不能使用 --cols')
     finame = paths[0]
     foname = args.foname
-    width = args.width if args.width is not None else 400
     title = Path(finame).name
     force = args.force
     comment = args.comment
@@ -69,6 +71,10 @@ if table_input:
             Llines = [line.strip().split(args.sep) for line in fi]
     except (OSError, ValueError) as error:
         parser.error(f'无法读取文本清单 {finame}：{error}')
+    cols = max(
+        (len(row) for row in Llines if row and not (comment and row[0].startswith(comment))),
+        default=DEFAULT_COLUMNS,
+    )
 else:
     cols = args.cols or DEFAULT_COLUMNS
     if args.short_columns is not None:
@@ -98,12 +104,14 @@ else:
                 parser.error(f'图片文件不存在：{path}')
 
     foname = args.foname or 'view.html'
-    width = args.width if args.width is not None else 1400
     title = Path.cwd().name
     output_dir = Path(foname).parent
     force = True
     comment = None
     Llines = [paths[index:index + cols] for index in range(0, len(paths), cols)]
+
+default_width = DEFAULT_SINGLE_COLUMN_WIDTH if cols == 1 else DEFAULT_MULTI_COLUMN_WIDTH
+width = args.width if args.width is not None else default_width
 
 header = """<!DOCTYPE html>
 <html>
@@ -164,6 +172,7 @@ header = """<!DOCTYPE html>
         #lightbox-image {
             max-width: 90%;
             max-height: 80vh;
+            max-height: 80dvh;
             object-fit: contain;
             box-shadow: 0 0 20px rgba(255, 255, 255, 0.1);
             cursor: zoom-in;
@@ -281,8 +290,9 @@ for Lline in Llines:
                     L_result.append(
                         '  <td>%s<object data="%s" type="image/svg+xml"></object></td>' % (path_label, reference))
                 elif suffix.endswith(".pdf"):
+                    pdf_style = 'height:680px;' if foname else f'width:{width}px;  height:680px;'
                     L_result.append(
-                        '  <td>%s<object data="%s" type="application/pdf" style="width:660px;  height:680px;" ></object></td>' % (path_label, reference))
+                        '  <td>%s<object data="%s" type="application/pdf" style="%s" ></object></td>' % (path_label, reference, escape(pdf_style)))
                 else:
                     L_result.append('  <td><p>%s</p></td>' % label)
         L_result.append("</tr>\n")
