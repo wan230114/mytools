@@ -10,6 +10,14 @@ from urllib.parse import quote_from_bytes
 
 MEDIA_SUFFIXES = ('.png', '.svg', '.pdf')
 URL_PREFIXES = ('http://', 'https://', 'file://')
+DEFAULT_COLUMNS = 1
+
+
+class ColumnsOrComment(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        namespace.comment = values
+
 
 parser = argparse.ArgumentParser(
     description='将图片列表或 TSV 文本清单转换为 HTML。省略输入时递归扫描当前目录的 PNG。',
@@ -22,14 +30,16 @@ parser.add_argument('-s', '--sep', type=str, default=None,
                     help=r"字段分隔符，例如 -s $'\t' 使用制表符分隔")
 parser.add_argument('-w', '--width', type=str,
                     help='图片宽度（像素）。图片模式默认 1400，文本清单默认 400')
-parser.add_argument('-c', '--comment', type=str, default="#",
-                    help='''注释行开头标识符, 用于标注解析为<p>xxx</p>''')
+parser.add_argument('-c', dest='short_columns', action=ColumnsOrComment, metavar='值',
+                    help='图片模式设置列数，文本清单模式设置注释前缀')
+parser.add_argument('--comment', default='#', metavar='前缀',
+                    help='文本清单的注释前缀，默认为 #')
 parser.add_argument('-f', '--force', action='store_true',
                     help='是否强制所有行使用表格，不判断只有第一列的行。')
 parser.add_argument('--hide-path', action='store_true',
                     help='隐藏 PNG、SVG、PDF 的路径文字')
 parser.add_argument('--cols', type=int, metavar='列数',
-                    help='图片模式每行的最大图片数，默认为 2')
+                    help=f'图片模式每行的最大图片数，默认为 {DEFAULT_COLUMNS}')
 
 # 将 -- 后的路径直接作为位置参数，保留以连字符开头的文件名。
 options = sys.argv[1:]
@@ -60,6 +70,17 @@ if table_input:
     except (OSError, ValueError) as error:
         parser.error(f'无法读取文本清单 {finame}：{error}')
 else:
+    cols = args.cols or DEFAULT_COLUMNS
+    if args.short_columns is not None:
+        try:
+            short_columns = int(args.short_columns)
+        except ValueError:
+            parser.error('图片模式下 -c 必须是正整数')
+        if short_columns < 1:
+            parser.error('图片模式下 -c 必须是正整数')
+        if args.cols is None:
+            cols = short_columns
+
     if not paths:
         for directory, _, filenames in os.walk('.'):
             for filename in filenames:
@@ -82,7 +103,6 @@ else:
     output_dir = Path(foname).parent
     force = True
     comment = None
-    cols = args.cols or 2
     Llines = [paths[index:index + cols] for index in range(0, len(paths), cols)]
 
 header = """<!DOCTYPE html>
@@ -98,8 +118,15 @@ header = """<!DOCTYPE html>
         td { padding: 5px 10px; font-family: 'Trebuchet MS', Arial, sans-serif; vertical-align: top; width: 450px; border-width: 1px; word-wrap: break-word; word-break: break-all; font-size: 14px; color: #434242; }
         
         /* 表格内图片样式 */
+        table img, table object {
+            box-sizing: border-box;
+            max-height: 95vh;
+            max-height: 95dvh;
+        }
         table img {
             width: IMG_WIDTHpx;
+            object-fit: contain;
+            object-position: left top;
             cursor: zoom-in;
             transition: opacity 0.2s;
             border: 2px solid transparent;
